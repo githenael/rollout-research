@@ -236,6 +236,7 @@ def release(track_id, artist_id):
     if not track.get("id"):
         raise LookupError("Deezer isn't answering right now, or no longer has this song.")
     album = get(f"/album/{track['album']['id']}") if track.get("album") else {}
+    main = track.get("artist") or {}
     when = _date(track.get("release_date")) or _date(album.get("release_date"))
     releases, page = [], get(f"/artist/{artist_id}/albums", limit=100)
     while page.get("data"):
@@ -245,7 +246,7 @@ def release(track_id, artist_id):
     kind = album.get("record_type") or ""
     on = {"single": "Single", "ep": "Track on an EP", "album": "Album track"}.get(kind, "")
     return dict(date=when.isoformat() if when else "", on=on, album=album.get("title", ""),
-                label=album.get("label", ""), cover=album.get("cover_medium", ""),
+                label=album.get("label", ""), cover=album.get("cover_medium", ""), by=main["name"] if main.get("id") and main["id"] != artist_id else "",
                 history=history(releases, track.get("title", ""), when) if when else None)
 
 

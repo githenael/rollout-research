@@ -51,8 +51,16 @@ and the music model described below if that's installed.
 
 **Research this rollout** searches the web and drafts what happened, in order, for you to
 check, edit and save. Code rejects any step whose source isn't a page the search really
-returned, but only you can confirm the page says what the step claims. It uses your
-Anthropic API key, with up to 6 searches a run. Set the key before starting the app, and
+returned.
+
+Then **every claim is checked against its source**. The app opens each page, a second model
+looks for the words that back the claim, and code confirms that quote is really there and
+that the date appears. You see the quote next to each step, and what needs your eye: claims
+the page only partly backs, contradicts or doesn't mention, and pages that wouldn't open
+(common for Spotify, TikTok and YouTube). "Confirmed" means the page says it, not that the
+page is right.
+
+This uses your Anthropic API key, with up to 6 searches a run. Set the key before starting the app, and
 never put it in a file here:
 
 ```

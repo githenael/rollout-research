@@ -217,11 +217,15 @@ def test_research_from_button_to_saved(server, song, monkeypatch):
     monkeypatch.setattr(rollout, "release", lambda *a: dict(date="2025-01-01", on="Single", label="", history=None))
     draft = dict(rollout.tidy(dict(steps=[dict(text="Teased it", date="2025", source="https://example.com")])), used=dict(searches=2, tokens=9))
     monkeypatch.setattr(app.researcher, "research", lambda *a: draft)
+    monkeypatch.setattr(app.verify, "read_page", lambda url: "")
     server.finish(post(server, "/api/research", row=3))
+    assert why()["entry"]["steps"][0]["check"]["verdict"] == "unread"        # checked as part of the run
+    assert "done" in server.finish(post(server, "/api/research/check", row=3))
     assert why()["entry"]["status"] == "draft" and why()["research"] is None
     assert post(server, "/api/research/save", row=3, form=dict(steps=[], notes=""))[0] == 404
     assert post(server, "/api/research/save", row=3, form=draft)[0] == 200
     assert why()["research"]["steps"][0]["text"] == "Teased it" and why()["entry"]["used"]["searches"] == 2
+    assert why()["entry"]["steps"][0]["check"]["verdict"] == "unread"        # saving keeps the check
     assert "already have" in post(server, "/api/research", row=2)[1]["error"]      # it's in the spreadsheet
     assert post(server, "/api/research/remove", row=3)[0] == 200 and why()["entry"] is None
 

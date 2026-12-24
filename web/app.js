@@ -188,6 +188,7 @@ async function show(m, b) {
   api("/api/links?" + q).then((l) => people.replaceWith(row(l))).catch((e) => people.replaceChildren(e.message));
   api("/api/release?" + q).then((r) => {
     if (r.cover) cover.src = safe(r.cover);
+    if (r.by) facts.after(el("p", { className: "guest" }, `This is ${r.by}'s release. ${m.artist} is a guest on it, so the rollout was mostly ${r.by}'s.`));
     timeline.replaceChildren(...releases(r, m.title));
   }).catch((e) => timeline.replaceChildren(el("p", { className: "quiet" }, e.message)));
 }
@@ -214,10 +215,12 @@ const method = () => el("details", {}, el("summary", {}, "How to read this"),
 function rollout(box, m, b, w, still) {
   const again = async () => { try { const n = await api(`/api/why?song=${encodeURIComponent(song)}&row=${m.row}`); if (still()) { mark(n); rollout(box, m, b, n, still); } } catch (e) { fail(e); } };
   const mark = (n) => { m.studied = !!n.research; const old = b.querySelector(".m-studied"); if (n.research && !old) b.querySelector(".m-title").after(el("span", { className: "m-studied" }, "Rollout researched")); if (!n.research && old) old.remove(); };
-  const edit = (entry) => box.replaceChildren(form(entry, m, w.checks, again));
+  const edit = (entry) => box.replaceChildren(form(entry, m, w.checks, again, w.can_search && entry && (entry.unchecked || (entry.tally || {}).unread) ? checker(entry, m, box, again, still) : ""));
   if (w.job) return follow(box, m, w.job, again, still);
   if (w.research) {
+    if (!w.research.mine) w.research.steps.forEach((s, i) => { s.check = w.entry.steps[i]?.check; });
     box.replaceChildren(...research(w.research));
+    if (!w.research.mine && score(w.entry)) box.append(el("p", {}, score(w.entry)));
     if (!w.research.mine) box.append(el("div", { className: "acts" }, el("button", { type: "button", onclick: () => edit(w.entry) }, "Edit this research")));
     return;
   }
@@ -243,6 +246,27 @@ async function follow(box, m, job, again, still) {
     await new Promise((r) => setTimeout(r, 700));
   }
 }
+const VERDICT = { supported: "Confirmed", partly: "Partly confirmed", contradicted: "The page disagrees", not_there: "Not on the page", unread: "Check by hand", no_source: "No source" };
+/** What the source check found for one claim, with the page's own words. */
+function verdict(c) {
+  if (!c) return "";
+  return el("div", { className: "check " + c.verdict }, el("strong", {}, VERDICT[c.verdict]), c.why ? " " + c.why : "", c.quote ? el("q", {}, c.quote) : "");
+}
+/** How the whole draft did, worst news first. */
+function score(e) {
+  const t = e.tally || {}, n = (...k) => k.reduce((a, x) => a + (t[x] || 0), 0), all = n(...Object.keys(t));
+  if (!all) return "";
+  const bits = [[n("contradicted"), "conflict with their source"], [n("not_there"), "aren't on the page they cite"], [n("partly"), "are only partly backed"], [n("unread"), "need checking by hand"], [n("no_source"), "have no source"]]
+    .filter(([k]) => k).map(([k, what]) => `${k} ${k === 1 ? what.replace("conflict ", "conflicts ").replace("aren't", "isn't").replace("they cite", "it cites").replace("their source", "its source").replace(/^are /, "is ").replace("need ", "needs ").replace("have ", "has ") : what}`);
+  return `${n("supported")} of ${all} claims confirmed.` + (bits.length ? ` ${words(bits)}.` : "");
+}
+function checker(e, m, box, again, still) {
+  const b = el("button", { type: "button", onclick: async () => {
+    b.disabled = true;
+    try { const { job } = await post("/api/research/check", { row: m.row }); if (still()) follow(box, m, job, again, still); } catch (x) { b.disabled = false; fail(x); }
+  } }, e.unchecked ? "Check the sources" : "Check again");
+  return b;
+}
 const ANSWERS = [["unknown", "Haven't checked"], ["yes", "Yes"], ["no", "No"], ["none_found", "Found no sign"]];
 function choose(options, value) {
   const s = el("select", {}, options.map(([v, name]) => el("option", { value: v }, name)));
@@ -252,14 +276,16 @@ function choose(options, value) {
 const field = (name, control, cls = "") => el("label", { className: cls }, el("span", {}, name), control);
 
 /** The research form. Used for a draft to check, a saved entry to edit, or a blank page. */
-function form(entry, m, checks, again) {
+function form(entry, m, checks, again, recheck) {
   const e = entry || { steps: [{ text: "", date: "", source: "" }], tactics: {}, format: "", label_status: "", label_name: "", notes: "", breakout: "" };
   const draft = entry && entry.status === "draft";
   const steps = el("ol", { className: "edit-steps" });
   const step = (s) => {
     const text = el("textarea", { rows: 2, value: s.text, ariaLabel: "What happened" }), when = el("input", { value: s.date, placeholder: "2025-03", ariaLabel: "Date" });
     const src = el("input", { value: s.source, placeholder: "https://…", ariaLabel: "Source link", type: "url" });
-    const li = el("li", {}, text, el("div", {}, when, src, s.source ? out(s.source, "Open") : "", el("button", { type: "button", onclick: () => li.remove() }, "Remove")));
+    const li = el("li", {}, text, el("div", {}, when, src, s.source ? out(s.source, "Open") : "", el("button", { type: "button", onclick: () => li.remove() }, "Remove")), verdict(s.check));
+    // A check only vouches for the exact words it read.
+    li.oninput = () => li.querySelector(".check")?.remove();
     li.read = () => ({ text: text.value, date: when.value, source: src.value }); return li;
   };
   steps.append(...e.steps.map(step));
@@ -270,14 +296,15 @@ function form(entry, m, checks, again) {
   const rows = checks.map(([name, column]) => {
     const t = e.tactics[column] || { answer: "unknown", detail: "", source: "" };
     const answer = choose(ANSWERS, t.answer), detail = el("input", { value: t.detail, placeholder: "Details", ariaLabel: name + ", details" }); answer.ariaLabel = name;
-    return { node: el("li", {}, el("span", {}, name), answer, detail, t.source ? out(t.source, "Open source") : el("span")), read: () => [column, { answer: answer.value, detail: detail.value, source: t.source }] };
+    return { node: el("li", {}, el("span", {}, name), answer, detail, t.source ? out(t.source, "Open source") : el("span"), verdict(t.check)), read: () => [column, { answer: answer.value, detail: detail.value, source: t.source }] };
   });
   const f = el("form", { className: "research" },
-    el("p", { className: "lead" }, draft ? "Here's a draft. Open the sources, fix what's wrong, then save it." : "What happened, in order?"),
+    el("p", { className: "lead" }, draft ? "Here's a draft. Fix or remove what isn't backed up, then save it." : "What happened, in order?"),
+    entry && score(e) ? el("p", { className: "score" }, score(e)) : "", recheck ? el("div", { className: "acts" }, recheck, el("span", { className: "quiet" }, "Save any edits first. Each source is opened and searched for words that back the claim.")) : "",
     steps, el("button", { type: "button", onclick: () => { const s = step({ text: "", date: "", source: "" }); steps.append(s); s.querySelector("textarea").focus(); } }, "Add a step"),
     el("div", { className: "pairs" }, field("Format", format), field("Label status", status), field("Label name", label), field("Did it break through?", breakout)),
     el("h4", {}, "What they used"), el("ul", { className: "checks" }, rows.map((r) => r.node)), field("Notes", notes, "wide"),
-    draft && e.used ? el("p", { className: "quiet" }, `Drafted with ${e.used.searches} web ${e.used.searches === 1 ? "search" : "searches"} and ${e.used.tokens.toLocaleString()} tokens. Each source is a page the search returned, but only you can confirm it says what the step claims.`) : "",
+    draft && e.used ? el("p", { className: "quiet" }, `Drafted with ${e.used.searches} web ${e.used.searches === 1 ? "search" : "searches"} and ${e.used.tokens.toLocaleString()} tokens${e.used.check_tokens ? `, then checked with ${e.used.check_tokens.toLocaleString()} more` : ""}. “Confirmed” means the quoted words are on the page. It can't tell you whether the page itself is right.`) : "",
     el("div", { className: "acts" }, el("button", { className: "main" }, "Save research"),
       entry && !draft ? el("button", { type: "button", onclick: again }, "Cancel") : "",
       el("button", { type: "button", onclick: async () => {
@@ -301,7 +328,7 @@ function research(r) {
   if (o.jump) nodes.push(el("div", { className: "jump" }, el("strong", {}, o.jump.toFixed(1) + "×"),
     el("span", {}, "monthly listeners in their best four months" + (o.start && o.now ? ` (${Math.round(o.start).toLocaleString()} in Dec 2024, ${Math.round(o.now).toLocaleString()} in Nov 2026)` : ""))));
   if (o.answer !== null) nodes.push(el("p", { className: "lead" }, (o.answer ? "You marked this as a breakout" : "You marked this as not a breakout") + (o.detail ? `: ${o.detail}.` : ".")));
-  if (r.steps.length) nodes.push(el("ol", { className: "steps" }, r.steps.map((s) => el("li", {}, s.date ? el("b", {}, when(s.date) + ": ") : "", s.text, s.source ? [" ", out(s.source, "Source")] : ""))));
+  if (r.steps.length) nodes.push(el("ol", { className: "steps" }, r.steps.map((s) => el("li", {}, s.date ? el("b", {}, when(s.date) + ": ") : "", s.text, s.source ? [" ", out(s.source, "Source")] : "", s.check && s.check.verdict !== "supported" ? verdict({ ...s.check, quote: "" }) : ""))));
   const pairs = [...r.facts, ...r.did.map((d) => ({ label: d.label, value: d.detail || "Yes" }))];
   const plain = (l) => words(l.map((d) => d.toLowerCase().replace("tv", "TV").replace("dj ", "DJ ")));
   if (r.nosign.length) pairs.push({ label: "Found no sign of", value: plain(r.nosign) });
@@ -313,7 +340,7 @@ function research(r) {
 }
 function releases(r, title) {
   if (!r.date) return [el("p", { className: "quiet" }, "Deezer has no release date for this song.")];
-  const h = r.history, about = [r.on, r.label && "on " + r.label].filter(Boolean).join(" ");
+  const h = r.history, about = [r.on, r.by && "by " + r.by, r.label && "on " + r.label].filter(Boolean).join(" ");
   const strip = el("div", { className: "strip", ariaHidden: "true" },
     h.items.filter((i) => i.days).map((i) => el("i", { className: `${i.type} ${i.version ? "version" : ""}`, title: `${i.title}, ${date(i.date)}`, style: { left: 50 + (i.days / 365) * 50 + "%" } })),
     el("i", { className: "this", title, style: { left: "50%" } }), el("span", {}, "A year before"), el("span", {}, "This song"), el("span", {}, "A year after"));

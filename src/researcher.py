@@ -26,6 +26,8 @@ teased and when, the release, what kept it going, and the result.
 
 Rules:
 - Use only what a search result or the Deezer dates below show. Never fill gaps from memory.
+- If the main artist below is someone else, the song is their release and this artist is a guest.
+  Say so in the first line of notes, and research what the main artist did.
 - Check you have the right artist. Names are often shared.
 - Each step and each "yes" needs a source: the exact URL of a search result that shows it, or
   "deezer" if it comes from the Deezer dates below.
@@ -66,13 +68,13 @@ def has_key():
     return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
 
-def call(messages):
+def call(messages, model=None, system=SYSTEM, tools=None):
     """One request to the model. Busy servers get a few more tries."""
     for attempt in range(4):
         try:
             r = requests.post("https://api.anthropic.com/v1/messages", timeout=180,
                               headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
-                              json=dict(model=MODEL, max_tokens=8192, system=SYSTEM, tools=[SUBMIT, SEARCH], messages=messages))
+                              json=dict(model=model or MODEL, max_tokens=8192, system=system, tools=tools or [SUBMIT, SEARCH], messages=messages))
         except requests.RequestException:
             raise LookupError("Couldn't reach Anthropic. Check your connection and try again.")
         if r.ok:
@@ -116,7 +118,7 @@ def check(form, urls, deezer_link):
 
 def research(say, artist, title, release, deezer_link):
     """Run the loop. Returns the checked draft plus what it used."""
-    dates = dict(released=release["date"], came_out_as=release["on"], label=release["label"],
+    dates = dict(released=release["date"], came_out_as=release["on"], main_artist=release.get("by") or artist, label=release["label"],
                  releases_within_a_year=[{k: i[k] for k in ("title", "type", "date")}
                                          for i in (release["history"] or {}).get("items", [])][:60])
     messages = [dict(role="user", content=f"Research how {artist!r} rolled out the song {title!r}.\n\n"

@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import numpy as np, requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import explain, researcher, rollout
+import explain, researcher, rollout, verify
 from build_pool import DATA, ROOT, get, load_pool
 from features import fingerprint, load_clip
 from sample import release_years
@@ -181,11 +181,28 @@ class Finder:
         draft = researcher.research(say, t.artist, t.title, found, f"https://www.deezer.com/track/{int(t.track_id)}")
         # Saved right away: it was paid for, so closing the page mustn't lose it.
         self.book.put(t.artist, dict(draft, status="draft", song=t.title))
+        return self._check(say, t, found)
+
+    def check_sources(self, row):
+        """Check a draft or saved research against its sources."""
+        t = self.track(row)
+        if not researcher.has_key(): raise Problem("There's no API key. Stop the app, set ANTHROPIC_API_KEY, and start it again.")
+        if not self.book.get(t.artist): raise Problem("There's nothing to check yet.")
+        running = self.digging.get(int(t.artist_id))
+        if running and not self.jobs[running["job"]]["done"]: return running
+        self.digging[int(t.artist_id)] = job = self.start(lambda say: self._check(say, t, rollout.release(int(t.track_id), int(t.artist_id))))
+        return job
+
+    def _check(self, say, t, found):
+        entry = self.book.get(t.artist)
+        checked, tokens = verify.check(say, entry, t.artist, entry.get("song", t.title), found)
+        used = dict(entry.get("used") or {}); used["check_tokens"] = used.get("check_tokens", 0) + tokens
+        self.book.put(t.artist, dict(checked, used=used))
         return dict(ok=True)
 
     def save_research(self, row, form):
         t = self.track(row); old = self.book.get(t.artist) or {}
-        entry = dict(rollout.tidy(form), status="saved", song=old.get("song", t.title), used=old.get("used"))
+        entry = dict(rollout.tidy(form), status="saved", song=old.get("song", t.title), used=old.get("used"), verified=old.get("verified", {}))
         if not entry["steps"] and not entry["notes"]: raise Problem("Add at least one step or a note before saving.")
         self.book.put(t.artist, entry)
         return dict(ok=True)
@@ -203,7 +220,7 @@ class Finder:
         out["research"] = rollout.research(t.artist, self.research)
         running = self.digging.get(int(t.artist_id))
         out["job"] = running["job"] if running and not self.jobs[running["job"]]["done"] else ""
-        out["entry"] = self.book.get(t.artist)
+        out["entry"] = verify.annotate(self.book.get(t.artist))
         out["checks"] = researcher.CHECKS
         out["can_search"] = researcher.has_key()
         out["song_links"] = rollout.song_links(int(t.track_id), t.artist, t.title)
@@ -226,6 +243,7 @@ def rollout_offline():
 ACTIONS = {
     "/api/mark": lambda f, b: f.mark(b["song"], int(b["row"]), b["mark"], b["similarity"]),
     "/api/research": lambda f, b: f.dig(int(b["row"])),
+    "/api/research/check": lambda f, b: f.check_sources(int(b["row"])),
     "/api/research/save": lambda f, b: f.save_research(int(b["row"]), b["form"]),
     "/api/research/remove": lambda f, b: f.book.put(f.track(int(b["row"])).artist, None) or dict(ok=True),
 }
