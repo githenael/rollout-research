@@ -16,7 +16,7 @@ Matches are saved to data/similar_<song>.csv.
 """
 from __future__ import annotations
 
-import argparse, os, re, sys
+import argparse, importlib.util, os, re, sys
 
 import numpy as np, pandas as pd
 
@@ -72,7 +72,7 @@ def find_matches(meta, vectors, query, k=15, max_fans=None, min_year=None, tempo
             if first is None or first < min_year:
                 continue
         rows.append(dict(artist=t.artist, title=t.title, similarity=round(m.score, 3), fans=int(t.fans),
-                         first_release=first, tempo=t.tempo, lane=t.lane, link=t.link))
+                         first_release=first, tempo=t.tempo, lane=t.lane, link=t.link, row=int(m.row)))
         if len(rows) == k:
             break
     return pd.DataFrame(rows)
@@ -112,6 +112,13 @@ def load_vectors(model, meta, fingerprints, data=DATA):
     vectors = np.load(path)
     mean = np.nanmean(vectors, axis=0)
     return vectors - mean, lambda v: v - mean
+
+
+def best_model(meta, data=DATA):
+    """msclap when it is installed and its vectors are up to date, else fingerprint."""
+    path = os.path.join(data, "pool_msclap.npy")
+    ready = os.path.exists(path) and len(np.load(path, mmap_mode="r")) == len(meta)
+    return "msclap" if ready and importlib.util.find_spec("msclap") else "fingerprint"
 
 
 def main(argv=None):
@@ -184,9 +191,9 @@ def main(argv=None):
         print("Nothing in the pool fits those limits. Try --everyone, or add artists with --seeds.")
         return
     out = os.path.join(DATA, f"similar_{slug(name)}.csv")
-    found.to_csv(out, index=False)
+    found.drop(columns="row").to_csv(out, index=False)
     print(f"\nClosest to {name} ({tempo:.0f} BPM), from {len(meta)} tracks:\n")
-    hidden = ["link", "lane"] + (["first_release"] if a.everyone else [])
+    hidden = ["link", "lane", "row"] + (["first_release"] if a.everyone else [])
     print(found.drop(columns=hidden).to_string(index=False))
     if found.similarity.iloc[0] < WEAK:
         print("\nThese are weak matches. A pool with more artists near this sound would help: add --seeds.")

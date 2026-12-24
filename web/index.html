@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Sound-alikes</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='12' cy='16' r='9' fill='%23e2571e'/%3E%3Ccircle cx='20' cy='16' r='9' fill='%233d4fd6' fill-opacity='.85'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="#" id="home">Sound-alikes</a>
+  <div class="playing" id="playing" hidden>
+    <span class="dot yours" aria-hidden="true"></span><span id="song-name"></span>
+    <button type="button" id="play-yours" class="play" hidden>Play</button>
+  </div>
+</header>
+
+<main id="start">
+  <h1>Who sounds like your song?</h1>
+  <form id="drop" class="drop">
+    <input type="file" id="file" accept=".wav,.mp3,.flac,.aif,.aiff,.ogg">
+    <label for="file"><strong>Choose a song</strong> or drop it here</label>
+    <p>WAV, MP3 or FLAC. It stays on this computer.</p>
+  </form>
+  <form id="find" class="find">
+    <label for="words">Or start from a song that's already out</label>
+    <div><input id="words" autocomplete="off" placeholder="Artist and title"><button>Find matches</button></div>
+  </form>
+  <section id="recent" hidden><h2>Songs you've added</h2><ul></ul></section>
+  <p id="notice" class="notice" hidden></p>
+</main>
+
+<main id="results" hidden>
+  <section class="list" aria-label="Matches">
+    <form id="filters" class="filters">
+      <label>Audience <select name="max_fans">
+        <option value="20000">Under 20,000 fans</option><option value="200000" selected>Under 200,000 fans</option>
+        <option value="1000000">Under 1 million fans</option><option value="">Any size</option></select></label>
+      <label>Started <select name="min_year">
+        <option value="2020">2020 or later</option><option value="2015" selected>2015 or later</option><option value="">Any year</option></select></label>
+      <label class="check"><input type="checkbox" name="tempo" value="1"> Similar tempo only</label>
+    </form>
+    <p id="list-note" class="note"></p>
+    <ol id="matches"></ol>
+  </section>
+  <article id="detail" class="detail" aria-live="polite" tabindex="-1"></article>
+</main>
+
+<div id="wait" class="wait" role="status" hidden><span class="pair" aria-hidden="true"><i></i><i></i></span><span id="wait-text"></span></div>
+<div id="error" class="error" role="alert" hidden><span></span><button type="button">Close</button></div>
+<audio id="audio-yours" preload="none"></audio><audio id="audio-theirs" preload="none"></audio>
+<script src="/app.js"></script>
+</body>
+</html>
