@@ -28,6 +28,29 @@ grow it. Matches are printed and saved with Deezer links to `data/similar_my_son
 | `--same-tempo` | only tracks near the song's tempo, counting half and double time |
 | `--check` | test how well the matching separates your groups of seeds |
 
+## In your browser
+
+```
+python src/app.py
+```
+
+Drop in a song, or name one that's already out, then pick a match to see:
+
+- **Why it sounds similar:** both songs on the same scales for tempo, low end,
+  brightness, attack and loudness, with a plain summary of what they share.
+- **How it was rolled out:** your own research if you have it, plus a timeline of what
+  the artist released in the year before and after.
+- **Links:** the song on streaming apps, and the artist's own Instagram, TikTok and
+  YouTube where MusicBrainz lists them. Searches are marked as searches.
+
+It runs on your computer and your song is never uploaded. It uses the pool built above,
+and the music model described below if that's installed.
+
+To show your own research, save it as `data/rollout_coding.csv` with one row per artist.
+Only `artist` is required. Useful columns: `breakout_y_n`, `breakout_release` (use `->`
+between steps), `release_date`, `teaser_shortform_y_n`, `teaser_platform`, `teaser_weeks_before`,
+`features_y_n`, `press_y_n`, `label_status`, `notes`, `sources`.
+
 Measure your own songs (tempo, key, loudness, low end) with
 `python src/analyze.py path/to/songs/`.
 
