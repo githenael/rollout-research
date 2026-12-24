@@ -248,7 +248,8 @@ def judge(text, asked, artist, title, url="", released=""):
     """Ask the model about one page's claims, then hold its answers to the page."""
     shown = relevant(text, [f"{c['text']} {artist} {title}" for c in asked])
     listing = "\n".join(f"{i}. {'[' + c['date'] + '] ' if c['date'] else ''}{c['text']}" for i, c in enumerate(asked, 1))
-    messages = [dict(role="user", content=f"Artist: {artist}\nSong: {title}{", first dated " + released if released else ""}\n\nClaims:\n{listing}\n\nPage address: {url}\n<page>\n{shown}\n</page>")]
+    dated = f", first dated {released}" if released else ""
+    messages = [dict(role="user", content=f"Artist: {artist}\nSong: {title}{dated}\n\nClaims:\n{listing}\n\nPage address: {url}\n<page>\n{shown}\n</page>")]
     answers, tokens = {}, 0
     for _ in range(2):
         reply = researcher.call(messages, model=MODEL, system=SYSTEM, tools=[REPORT])
