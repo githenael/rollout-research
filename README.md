@@ -26,3 +26,23 @@ python src/build_pool.py --max-artists 60
 The embedding steps also need `requirements-ml.txt`.
 
 The research data, notes and matching scripts for my own songs are kept private.
+
+## Searching the pool fast (`src/search.py`)
+
+`SoundIndex` holds the pool's audio embeddings and answers "which tracks sound most like this one?"
+
+- **At build time:** drop rows whose embedding failed (NaN), scale every row to unit length so cosine similarity becomes a plain dot product, and keep one contiguous float32 matrix.
+- **Per query:** one matrix-vector product, then `np.argpartition` to pick the top k in O(n) without sorting all n scores. Only those k get sorted. Filters (max audience size, artists to skip, one track per artist) are a boolean mask applied before the partition.
+- `search_many` answers a batch of queries with one matrix-matrix product.
+
+`python src/bench_search.py` (512-dim embeddings, top 20, 2% failed rows; all three return the same top 20):
+
+| pool size | Python loop | numpy + full sort | SoundIndex |
+|---|---|---|---|
+| 2,000 | 6.3 ms | 1.2 ms | 0.19 ms |
+| 20,000 | 72 ms | 20 ms | 1.6 ms |
+| 200,000 | 677 ms | 247 ms | 26 ms |
+
+**Building the pool:** `build_pool.py` used to `pd.concat` one row at a time, copying the whole table for every track. It now collects rows in a list and concatenates once per checkpoint. `python src/bench_pool_append.py`: 5,000 tracks go from 1.61 s to 0.04 s (43×). In a real run, downloading previews still takes most of the time.
+
+Tests: `python -m pytest tests`
