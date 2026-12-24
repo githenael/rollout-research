@@ -66,7 +66,7 @@ def notes(tmp_path):
 def test_research_reads_as_plain_words(notes):
     r = rollout.research("bright one", notes)
     assert r["outcome"]["answer"] is True and r["outcome"]["detail"] == "2025" and r["outcome"]["jump"] == 4.2
-    assert r["steps"] == ["Snippet", "Single", "Remix"]
+    assert [s["text"] for s in r["steps"]] == ["Snippet", "Single", "Remix"] and r["mine"]
     assert dict(label="Teased", value="About 8 weeks before release") in r["facts"]
     did = {d["label"]: d["detail"] for d in r["did"]}
     assert did == {"Teased it on short video": "TikTok", "Features": "Not sure"}
@@ -185,3 +185,51 @@ def test_paths_stay_inside_the_app(server):
 def test_an_empty_pool_still_opens(tmp_path):
     finder = app.Finder(data=str(tmp_path))
     assert finder.meta.empty
+
+
+def post(server, path, **body):
+    return server("POST", path, json.dumps(body), **ME)
+
+
+@pytest.fixture
+def song(server, tmp_path):
+    path = tmp_path / "x.wav"
+    sf.write(path, tone(True, 9), SR)
+    return server.finish(server("POST", "/api/songs?name=Mine.wav", path.read_bytes(), **ME))["result"]["song"]
+
+
+def test_marks_are_kept_for_each_song(server, song):
+    assert post(server, "/api/mark", song=song, row=3, mark="yes", similarity=0.5)[1] == dict(yes=1, judged=1)
+    assert post(server, "/api/mark", song=song, row=2, mark="no", similarity=0.4)[1] == dict(yes=1, judged=2)
+    kept = server("GET", f"/api/kept?song={song}")[1]
+    assert [(m["artist"], m["mark"]) for m in kept["matches"]] == [("Bright Two", "yes")]
+    found = server.finish(server("GET", f"/api/matches?song={song}"))["result"]
+    assert {m["artist"]: m["mark"] for m in found["matches"]} == {"Bright One": "no", "Bright Two": "yes"}
+    assert post(server, "/api/mark", song=song, row=3, mark="", similarity=0.5)[1] == dict(yes=0, judged=1)
+    assert post(server, "/api/mark", song=song, row=3, mark="great", similarity=0.5)[0] == 404
+
+
+def test_research_from_button_to_saved(server, song, monkeypatch):
+    why = lambda row=3: server("GET", f"/api/why?song={song}&row={row}")[1]
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert why()["can_search"] is False and "API key" in post(server, "/api/research", row=3)[1]["error"]
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(rollout, "release", lambda *a: dict(date="2025-01-01", on="Single", label="", history=None))
+    draft = dict(rollout.tidy(dict(steps=[dict(text="Teased it", date="2025", source="https://example.com")])), used=dict(searches=2, tokens=9))
+    monkeypatch.setattr(app.researcher, "research", lambda *a: draft)
+    monkeypatch.setattr(app.verify, "read_page", lambda url: ""); monkeypatch.setattr(app.verify, "fetch_page", lambda url: ("", 0))
+    server.finish(post(server, "/api/research", row=3))
+    assert why()["entry"]["steps"][0]["check"]["verdict"] == "unread"        # checked as part of the run
+    assert "done" in server.finish(post(server, "/api/research/check", row=3))
+    assert why()["entry"]["status"] == "draft" and why()["research"] is None
+    assert post(server, "/api/research/save", row=3, form=dict(steps=[], notes=""))[0] == 404
+    assert post(server, "/api/research/save", row=3, form=draft)[0] == 200
+    assert why()["research"]["steps"][0]["text"] == "Teased it" and why()["entry"]["used"]["searches"] == 2
+    assert why()["entry"]["steps"][0]["check"]["verdict"] == "unread"        # saving keeps the check
+    assert "already have" in post(server, "/api/research", row=2)[1]["error"]      # it's in the spreadsheet
+    assert post(server, "/api/research/remove", row=3)[0] == 200 and why()["entry"] is None
+
+
+def test_saving_needs_the_pages_header(server):
+    assert server("POST", "/api/mark", json.dumps(dict(song="x", row=0, mark="yes", similarity=1)))[0] == 403
+    assert server("POST", "/api/mark", "not json", **ME)[0] == 400

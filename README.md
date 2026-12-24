@@ -43,8 +43,33 @@ Drop in a song, or name one that's already out, then pick a match to see:
 - **Links:** the song on streaming apps, and the artist's own Instagram, TikTok and
   YouTube where MusicBrainz lists them. Searches are marked as searches.
 
+- **Your ear:** mark each match "Sounds right" or "Doesn't fit". Kept matches get their own
+  list, and you can see how often you agree with the search.
+
 It runs on your computer and your song is never uploaded. It uses the pool built above,
 and the music model described below if that's installed.
+
+**Research this rollout** searches the web and drafts what happened, in order, for you to
+check, edit and save. Code rejects any step whose source isn't a page the search really
+returned.
+
+Then **every claim is checked against its source**. The app opens each page, a second model
+looks for the words that back the claim, and code confirms that quote is really there and
+that the date appears. You see the quote next to each step, and what needs your eye: claims
+the page only partly backs, contradicts or doesn't mention, and pages that wouldn't open
+(common for Spotify, TikTok and YouTube). "Confirmed" means the page says it, not that the
+page is right.
+
+This uses your Anthropic API key, with up to 6 searches a run. Set the key before starting the app, and
+never put it in a file here:
+
+```
+read -s "ANTHROPIC_API_KEY?Key: " && export ANTHROPIC_API_KEY   # zsh
+python src/app.py
+```
+
+Only the artist, song title and release dates are sent, never your audio. Without a key you
+can still write the research yourself. Both are saved in `data/rollouts.json`.
 
 To show your own research, save it as `data/rollout_coding.csv` with one row per artist.
 Only `artist` is required. Useful columns: `breakout_y_n`, `breakout_release` (use `->`

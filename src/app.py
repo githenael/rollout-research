@@ -13,7 +13,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import numpy as np, requests
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import explain, rollout
+import explain, researcher, rollout, verify
 from build_pool import DATA, ROOT, get, load_pool
 from features import fingerprint, load_clip
 from sample import release_years
@@ -34,6 +34,8 @@ class Finder:
     def __init__(self, data=DATA, model=None):
         self.data, self.songs_dir = data, os.path.join(data, "songs")
         self.meta, self.prints = load_pool(data)
+        self.book, self.digging = rollout.Notebook(data), {}
+        self.marks_path, self.marks_lock = os.path.join(data, "marks.json"), threading.Lock()
         self.jobs, self.busy = {}, threading.Lock()     # listening uses every core, so one at a time
         if self.meta.empty: return
         self.prints = np.asarray(self.prints, np.float32)
@@ -121,8 +123,89 @@ class Finder:
         rows = [dict(row=int(m.row), artist=m.artist, title=m.title, similarity=float(m.similarity), fans=int(m.fans),
                      lane=str(m.lane).replace("_", " "), studied=rollout.research(m.artist, self.research) is not None)
                 for m in found.itertuples()]
+        marks = self.marks().get(song_id, {})
+        for r in rows: r["mark"] = marks.get(self.key(r["row"]), {}).get("mark", "")
         return dict(song=dict(id=s["id"], name=s["name"], tempo=round(s["tempo"])), matches=rows,
-                    weak=bool(rows) and rows[0]["similarity"] < WEAK, model=self.model, pool=len(self.meta))
+                    weak=bool(rows) and rows[0]["similarity"] < WEAK, model=self.model, pool=len(self.meta), tally=self.tally(song_id))
+
+    # -- your ear: which matches sound right
+    def key(self, row): return str(int(self.meta.track_id.iloc[row]))
+
+    def marks(self):
+        try:
+            with open(self.marks_path) as f: return json.load(f)
+        except FileNotFoundError: return {}
+
+    def mark(self, song_id, row, mark, similarity):
+        self.song(song_id); self.track(row)
+        if mark not in ("yes", "no", ""): raise Problem("Unknown mark.")
+        with self.marks_lock:
+            marks = self.marks(); mine = marks.setdefault(song_id, {})
+            if mark: mine[self.key(row)] = dict(mark=mark, similarity=float(similarity), model=self.model)
+            else: mine.pop(self.key(row), None)
+            rollout.write_json(self.marks_path, marks)
+        return self.tally(song_id)
+
+    def tally(self, song_id):
+        given = [m["mark"] for m in self.marks().get(song_id, {}).values()]
+        return dict(yes=given.count("yes"), judged=len(given))
+
+    def kept(self, song_id):
+        """Every match you marked as right, whatever the filters say."""
+        s = self.song(song_id)
+        mine = {k: m for k, m in self.marks().get(song_id, {}).items() if m["mark"] == "yes"}
+        rows, seen = [], set()
+        for row in np.flatnonzero(self.meta.track_id.astype(str).isin(mine)):
+            t, k = self.meta.iloc[row], self.key(row)
+            if k in seen: continue      # a song can sit in two lanes
+            seen.add(k)
+            rows.append(dict(row=int(row), artist=t.artist, title=t.title, similarity=mine[k]["similarity"], fans=int(t.fans),
+                             lane=str(t.lane).replace("_", " "), studied=rollout.research(t.artist, self.research) is not None, mark="yes"))
+        return dict(song=dict(id=s["id"], name=s["name"], tempo=round(s["tempo"])), matches=sorted(rows, key=lambda r: -r["similarity"]),
+                    weak=False, model=self.model, pool=len(self.meta), tally=self.tally(song_id))
+
+    # -- researching a rollout
+    def dig(self, row):
+        """Start the web research for one song, or rejoin it if it's already running."""
+        t = self.track(row)
+        if not researcher.has_key(): raise Problem("There's no API key. Stop the app, set ANTHROPIC_API_KEY, and start it again.")
+        if rollout.research(t.artist, self.research): raise Problem("You already have research on this artist.")
+        running = self.digging.get(int(t.artist_id))
+        if running and not self.jobs[running["job"]]["done"]: return running
+        self.digging[int(t.artist_id)] = job = self.start(self._dig, t)
+        return job
+
+    def _dig(self, say, t):
+        say("Getting release dates")
+        found = rollout.release(int(t.track_id), int(t.artist_id))
+        draft = researcher.research(say, t.artist, t.title, found, f"https://www.deezer.com/track/{int(t.track_id)}")
+        # Saved right away: it was paid for, so closing the page mustn't lose it.
+        self.book.put(t.artist, dict(draft, status="draft", song=t.title))
+        return self._check(say, t, found)
+
+    def check_sources(self, row):
+        """Check a draft or saved research against its sources."""
+        t = self.track(row)
+        if not researcher.has_key(): raise Problem("There's no API key. Stop the app, set ANTHROPIC_API_KEY, and start it again.")
+        if not self.book.get(t.artist): raise Problem("There's nothing to check yet.")
+        running = self.digging.get(int(t.artist_id))
+        if running and not self.jobs[running["job"]]["done"]: return running
+        self.digging[int(t.artist_id)] = job = self.start(lambda say: self._check(say, t, rollout.release(int(t.track_id), int(t.artist_id))))
+        return job
+
+    def _check(self, say, t, found):
+        entry = self.book.get(t.artist)
+        checked, tokens = verify.check(say, entry, t.artist, entry.get("song", t.title), found)
+        used = dict(entry.get("used") or {}); used["check_tokens"] = used.get("check_tokens", 0) + tokens
+        self.book.put(t.artist, dict(checked, used=used))
+        return dict(ok=True)
+
+    def save_research(self, row, form):
+        t = self.track(row); old = self.book.get(t.artist) or {}
+        entry = dict(rollout.tidy(form), status="saved", song=old.get("song", t.title), used=old.get("used"), verified=old.get("verified", {}))
+        if not entry["steps"] and not entry["notes"]: raise Problem("Add at least one step or a note before saving.")
+        self.book.put(t.artist, entry)
+        return dict(ok=True)
 
     @property
     def research(self): return os.path.join(self.data, "rollout_coding.csv")
@@ -135,6 +218,11 @@ class Finder:
         s, t = self.song(song_id), self.track(row)
         out = explain.explain(s["print"], s["tempo"], self.prints, self.meta.tempo.to_numpy(float), row)
         out["research"] = rollout.research(t.artist, self.research)
+        running = self.digging.get(int(t.artist_id))
+        out["job"] = running["job"] if running and not self.jobs[running["job"]]["done"] else ""
+        out["entry"] = verify.annotate(self.book.get(t.artist))
+        out["checks"] = researcher.CHECKS
+        out["can_search"] = researcher.has_key()
         out["song_links"] = rollout.song_links(int(t.track_id), t.artist, t.title)
         out["lane"], out["fans"] = str(t.lane).replace("_", " "), int(t.fans)
         return out
@@ -150,6 +238,15 @@ class Finder:
 def rollout_offline():
     from build_pool import problem
     return problem[0] is not None
+
+
+ACTIONS = {
+    "/api/mark": lambda f, b: f.mark(b["song"], int(b["row"]), b["mark"], b["similarity"]),
+    "/api/research": lambda f, b: f.dig(int(b["row"])),
+    "/api/research/check": lambda f, b: f.check_sources(int(b["row"])),
+    "/api/research/save": lambda f, b: f.save_research(int(b["row"]), b["form"]),
+    "/api/research/remove": lambda f, b: f.book.put(f.track(int(b["row"])).artist, None) or dict(ok=True),
+}
 
 
 def handler(finder, port):
@@ -176,7 +273,7 @@ def handler(finder, port):
             q = {k: v[0] for k, v in parse_qs(url.query).items()}
             try: act(url.path, q)
             except (Problem, LookupError) as e: self.send(dict(error=str(e)), status=404)
-            except (ValueError, KeyError): self.send(dict(error="That request didn't make sense."), status=400)
+            except (ValueError, KeyError, TypeError, AttributeError): self.send(dict(error="That request didn't make sense."), status=400)
             except (BrokenPipeError, ConnectionResetError): pass
             except Exception as e:
                 print(f"{type(e).__name__}: {e}", file=sys.stderr)
@@ -197,6 +294,7 @@ def handler(finder, port):
             if path == "/api/matches":
                 number = lambda k: int(q[k]) if q.get(k) else None
                 return self.send(finder.start(finder.matches, q["song"], number("max_fans"), number("min_year"), q.get("tempo") == "1"))
+            if path == "/api/kept": return self.send(finder.kept(q["song"]))
             row = int(q["row"]); t = finder.track(row)
             if path == "/api/why": return self.send(finder.why(q["song"], row))
             if path == "/api/heard": return self.send(finder.heard(q["song"], row))
@@ -211,6 +309,11 @@ def handler(finder, port):
                 self.close_connection = True
                 return self.send(dict(error="Not allowed."), status=403)
             size = int(self.headers.get("Content-Length") or 0)
+            if path in ACTIONS and not finder.meta.empty:
+                if size > 200_000:
+                    self.close_connection = True; raise Problem("That's too much text to save.")
+                body = json.loads(self.rfile.read(size) or b"{}")
+                return self.send(ACTIONS[path](finder, body))
             if finder.meta.empty or path != "/api/songs" or size > MAX_UPLOAD:
                 self.close_connection = True     # the body is left unread
                 raise Problem("That file is over 400 MB." if size > MAX_UPLOAD else "Not found.")

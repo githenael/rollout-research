@@ -1,5 +1,5 @@
 """What we know about how a song was released: your own research, Deezer's dates, and links."""
-import csv, datetime as dt, os, re, threading, time
+import csv, datetime as dt, json, os, re, tempfile, threading, time
 from functools import lru_cache
 from urllib.parse import quote, urlparse
 
@@ -57,29 +57,98 @@ TACTICS = [   # question, column, columns that add detail
 
 
 def research(artist, path=None):
-    """Your coded row for an artist in plain words, or None if you haven't studied them."""
+    """Your row for an artist in plain words, or None if you haven't studied them.
+
+    Your own spreadsheet wins over research saved in the app."""
     path = path or RESEARCH
-    if not os.path.exists(path):
-        return None
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        row = next((r for r in csv.DictReader(f)
-                    if (r.get("artist") or "").strip().casefold() == artist.strip().casefold()), None)
-    if row is None:
-        return None
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            row = next((r for r in csv.DictReader(f) if _same(r.get("artist"), artist)), None)
+        if row: return describe(row)
+    entry = Notebook(os.path.dirname(path)).get(artist)
+    return describe(entry_row(entry), entry) if entry and entry["status"] == "saved" else None
+
+
+def _same(a, b):
+    return (a or "").strip().casefold() == (b or "").strip().casefold()
+
+
+def entry_row(entry):
+    """Research saved in the app, as a row with the spreadsheet's columns."""
+    row = dict(artist=entry["artist"], breakout_y_n=entry["breakout"], release_type=entry["format"],
+               label_status=entry["label_status"], label_name=entry["label_name"], notes=entry["notes"],
+               breakout_release=" -> ".join(s["text"].replace("->", "then") for s in entry["steps"]))
+    for column, t in entry["tactics"].items():
+        code = {"yes": "y", "no": "n", "none_found": "n?"}.get(t["answer"], "")
+        row[column] = f"{code} ({t['detail']})" if code and t["detail"] else code
+    urls = [s["source"] for s in entry["steps"]] + [t["source"] for t in entry["tactics"].values()]
+    row["sources"] = " ; ".join(dict.fromkeys(u for u in urls if u))
+    return row
+
+
+class Notebook:
+    """Research written in the app, kept in data/rollouts.json, apart from your spreadsheet."""
+    lock = threading.Lock()
+
+    def __init__(self, data=DATA):
+        self.path = os.path.join(data, "rollouts.json")
+
+    def read(self):
+        try:
+            with open(self.path, encoding="utf-8") as f: return json.load(f)
+        except FileNotFoundError:
+            return {}
+
+    def get(self, artist):
+        return self.read().get(artist.strip().casefold())
+
+    def put(self, artist, entry):
+        """Save an entry, or remove it with None."""
+        with self.lock:
+            book = self.read()
+            if entry is None: book.pop(artist.strip().casefold(), None)
+            else: book[artist.strip().casefold()] = dict(entry, artist=artist)
+            write_json(self.path, book)
+
+
+def write_json(path, value):
+    """Write to a side file first, so a crash can't leave half a file."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as f: json.dump(value, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def tidy(form):
+    """A form sent by the page, cut down to the known fields and safe values."""
+    text = lambda v, n=600: str(v or "").strip()[:n]
+    link = lambda v: text(v, 2000) if web_url(text(v, 2000)) else ""
+    pick = lambda v, options: v if v in options else ""
+    steps = [dict(text=text(s.get("text")), date=text(s.get("date"), 10), source=link(s.get("source"))) for s in form.get("steps", [])[:40]]
+    given = form.get("tactics", {})
+    return dict(steps=[s for s in steps if s["text"]], format=text(form.get("format"), 40), label_status=text(form.get("label_status"), 80),
+                label_name=text(form.get("label_name"), 120), notes=text(form.get("notes"), 4000), breakout=pick(form.get("breakout"), ("y", "n")),
+                tactics={column: dict(answer=pick(given.get(column, {}).get("answer"), ("yes", "no", "none_found")) or "unknown",
+                                      detail=text(given.get(column, {}).get("detail")), source=link(given.get(column, {}).get("source")))
+                         for _, column, _ in TACTICS if column != "persona_device"})
+
+
+def describe(row, entry=None):
+    """A row in plain words, for the page."""
     cell = lambda k: "" if (row.get(k) or "").strip() in EMPTY else row[k].strip()
     say = lambda k: re.sub(r"\s*->\s*", ", then ", cell(k)).replace("tiktok", "TikTok").replace("instagram", "Instagram")
-    did, didnt = [], []
+    did, didnt, nosign = [], [], []
     for label, column, extra in TACTICS:
         yes, detail = _answer(row.get(column))
         if yes:
             more = [detail] + [say(c) for c in extra]
             did.append(dict(label=label, detail=_cap("; ".join(m for m in more if m))))
         elif yes is False and column != "persona_device":
-            didnt.append(label)
+            # "n?" means looked and found nothing, which is weaker than a real no.
+            (nosign if (row[column] or "").strip().lower().startswith("n?") else didnt).append(label)
     weeks = _number(cell("teaser_weeks_before").lstrip("~"))
     steps = [s.strip() for s in cell("breakout_release").split("->") if s.strip()]
     videos = cell("tiktok_sound_videos")
-    facts = [("The release", steps[0] if len(steps) == 1 else ""), ("Released", cell("release_date")),
+    facts = [("The release", steps[0] if len(steps) == 1 and not entry else ""), ("Released", cell("release_date")),
              ("Format", cell("release_type")),
              ("Teased", f"about {weeks:.0f} weeks before release" if weeks else ""),
              ("Singles before it", cell("n_singles_before")),
@@ -92,8 +161,9 @@ def research(artist, path=None):
     return dict(outcome=dict(answer=_answer(row.get("breakout_y_n"))[0], detail=_answer(row.get("breakout_y_n"))[1],
                              jump=_number(cell("cm_best_4mo_jump_x")), window=cell("cm_jump_window"),
                              start=start, now=now),
-                steps=[_cap(s) for s in steps] if len(steps) > 1 else [],
-                facts=[dict(label=a, value=_cap(b)) for a, b in facts if b], did=did, didnt=didnt, notes=cell("notes"),
+                steps=[dict(text=_cap(s["text"]), date=s["date"], source=s["source"]) for s in entry["steps"]] if entry
+                      else [dict(text=_cap(s), date="", source="") for s in steps] if len(steps) > 1 else [],
+                facts=[dict(label=a, value=_cap(b)) for a, b in facts if b], did=did, didnt=didnt, nosign=nosign, mine=entry is None, notes=cell("notes"),
                 sources=[u for u in re.split(r"[\s;]+", cell("sources")) if web_url(u)])
 
 
@@ -166,6 +236,7 @@ def release(track_id, artist_id):
     if not track.get("id"):
         raise LookupError("Deezer isn't answering right now, or no longer has this song.")
     album = get(f"/album/{track['album']['id']}") if track.get("album") else {}
+    main = track.get("artist") or {}
     when = _date(track.get("release_date")) or _date(album.get("release_date"))
     releases, page = [], get(f"/artist/{artist_id}/albums", limit=100)
     while page.get("data"):
@@ -175,7 +246,9 @@ def release(track_id, artist_id):
     kind = album.get("record_type") or ""
     on = {"single": "Single", "ep": "Track on an EP", "album": "Album track"}.get(kind, "")
     return dict(date=when.isoformat() if when else "", on=on, album=album.get("title", ""),
-                label=album.get("label", ""), cover=album.get("cover_medium", ""),
+                label=album.get("label", ""), cover=album.get("cover_medium", ""), credits=[c["name"] for c in track.get("contributors") or [] if c.get("name")],
+                tracks=[t["title"] for t in (album.get("tracks") or {}).get("data", [])],
+                by=main["name"] if main.get("id") and main["id"] != artist_id else "",
                 history=history(releases, track.get("title", ""), when) if when else None)
 
 
