@@ -246,7 +246,7 @@ async function follow(box, m, job, again, still) {
     await new Promise((r) => setTimeout(r, 700));
   }
 }
-const VERDICT = { supported: "Confirmed", partly: "Partly confirmed", contradicted: "The page disagrees", not_there: "Not on the page", unread: "Check by hand", no_source: "No source" };
+const VERDICT = { supported: "Confirmed", undated: "Confirmed, except the date", partly: "Partly confirmed", contradicted: "The page disagrees", not_there: "Not on the page", unread: "Check by hand", no_source: "No source" };
 /** What the source check found for one claim, with the page's own words. */
 function verdict(c) {
   if (!c) return "";
@@ -254,11 +254,13 @@ function verdict(c) {
 }
 /** How the whole draft did, worst news first. */
 function score(e) {
-  const t = e.tally || {}, n = (...k) => k.reduce((a, x) => a + (t[x] || 0), 0), all = n(...Object.keys(t));
+  const t = e.tally || {}, all = Object.values(t).reduce((a, x) => a + x, 0);
   if (!all) return "";
-  const bits = [[n("contradicted"), "conflict with their source"], [n("not_there"), "aren't on the page they cite"], [n("partly"), "are only partly backed"], [n("unread"), "need checking by hand"], [n("no_source"), "have no source"]]
-    .filter(([k]) => k).map(([k, what]) => `${k} ${k === 1 ? what.replace("conflict ", "conflicts ").replace("aren't", "isn't").replace("they cite", "it cites").replace("their source", "its source").replace(/^are /, "is ").replace("need ", "needs ").replace("have ", "has ") : what}`);
-  return `${n("supported")} of ${all} claims confirmed.` + (bits.length ? ` ${words(bits)}.` : "");
+  const bits = [["contradicted", "conflicts with its source", "conflict with their source"], ["not_there", "isn't on the page it cites", "aren't on the page they cite"],
+    ["partly", "is only partly backed", "are only partly backed"], ["undated", "is backed except for its date", "are backed except for their dates"],
+    ["unread", "needs checking by hand", "need checking by hand"], ["no_source", "has no source", "have no source"]]
+    .filter(([k]) => t[k]).map(([k, one, many]) => `${t[k]} ${t[k] === 1 ? one : many}`);
+  return `${t.supported || 0} of ${all} claims confirmed.` + (bits.length ? ` ${words(bits)}.` : "");
 }
 function checker(e, m, box, again, still) {
   const b = el("button", { type: "button", onclick: async () => {

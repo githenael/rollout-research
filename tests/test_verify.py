@@ -12,7 +12,7 @@ import verify  # noqa: E402
 PAGE = "https://example.com/interview"
 TEXT = ("Some Artist talks about Hit\nPublished June 6, 2025\nThe singer teased the hook on TikTok for weeks before it came out.\n"
         "“Hit” was released on 7 March 2025 & quickly found an audience.\n" + "More about the tour and the band. " * 8)
-RELEASE = dict(date="2025-03-07", on="Single", album="Hit", label="", by="", history=dict(items=[dict(title="Early", type="single", date="2024-11-01")]))
+RELEASE = dict(date="2025-03-07", on="Single", album="Hit", label="", by="", credits=["Some Artist"], tracks=["Hit", "Other Song"], history=dict(items=[dict(title="Early", type="single", date="2024-11-01")]))
 
 
 def entry(*steps, **tactics):
@@ -31,6 +31,7 @@ def model(monkeypatch):
         monkeypatch.setattr(researcher, "call", call)
         return calls
     monkeypatch.setattr(verify, "read_page", lambda url: TEXT)
+    monkeypatch.setattr(verify, "fetch_page", lambda url: ("", 0))
     return play
 
 
@@ -54,7 +55,7 @@ def test_only_real_quotes_confirm_a_claim(model):
 def test_a_date_missing_from_the_page_is_flagged(model):
     model(("supported", "released on 7 March 2025", ""), ("supported", "teased the hook on TikTok", ""))
     _, verdicts, shown = results(entry(("Released", "2025-03-07", PAGE), ("Teased", "2025-01-15", PAGE)))
-    assert verdicts == ["supported", "partly"] and "date isn't on it" in shown["steps"][1]["check"]["why"]
+    assert verdicts == ["supported", "undated"] and "doesn't show the date" in shown["steps"][1]["check"]["why"]
 
 
 def test_pages_that_cannot_be_read_are_left_for_a_person(model, monkeypatch):
@@ -77,7 +78,7 @@ def test_editing_a_step_retires_its_check_and_rechecking_skips_the_rest(model):
 
 def test_deezer_claims_and_tactics_are_checked_too(model, monkeypatch):
     monkeypatch.setattr(verify, "read_page", lambda url: pytest.fail("Deezer's own dates shouldn't need a page"))
-    model(("supported", "Early, single, 2024-11-01", ""), ("supported", "Main artist: Some Artist", ""))
+    model(("supported", "Early, single, 2024-11-01", ""), ("supported", "credited on the song, complete list: Some Artist", ""))
     e = entry(("Released Early first", "2024-11-01", "https://www.deezer.com/track/9"),
               features_y_n=dict(answer="no", detail="Solo", source="https://www.deezer.com/track/9"), press_y_n=dict(answer="none_found"))
     _, verdicts, shown = results(e)
@@ -109,3 +110,42 @@ def test_a_long_page_keeps_the_lines_that_matter():
     long = "\n".join(["Title"] + ["Filler sentence about nothing much."] * 2000 + ["The remix with Guest arrived in February."] + ["More filler here."] * 2000)
     cut = verify.relevant(long, ["Remix with Guest"])
     assert "remix with Guest" in cut and len(cut) <= verify.MAX_TEXT + 50 and cut.startswith("Title")
+
+
+def test_a_blocked_page_gets_a_second_try(model, monkeypatch):
+    model(("supported", "teased the hook on TikTok", ""))
+    tried = []
+    monkeypatch.setattr(verify, "read_page", lambda url: "")
+    monkeypatch.setattr(verify, "fetch_page", lambda url: tried.append(url) or (TEXT, 100))
+    got, tokens = verify.check(lambda s: None, entry(("Teased the hook on TikTok", "", PAGE)), "Some Artist", "Hit", RELEASE)
+    assert [v["verdict"] for v in got["verified"].values()] == ["supported"] and tried == [PAGE] and tokens == 155
+
+
+@pytest.mark.parametrize("content, text", [
+    (dict(type="web_fetch_result", content=dict(type="document", title="T", source=dict(type="text", data="Body"))), "T\nBody"),
+    (dict(type="web_fetch_tool_result_error", error_code="url_not_accessible"), ""),
+    (dict(type="web_fetch_result", content=dict(type="document", source=dict(type="base64", data="AAAA"))), "")])
+def test_reading_the_page_readers_answers(monkeypatch, content, text):
+    monkeypatch.setattr(verify, "public", lambda url: True)
+    monkeypatch.setattr(researcher, "call", lambda *a, **k: dict(stop_reason="end_turn", usage=dict(input_tokens=9, output_tokens=1),
+                        content=[dict(type="web_fetch_tool_result", content=content), dict(type="text", text="done")]))
+    assert verify.fetch_page(PAGE) == (text, 10)
+
+
+def test_a_page_counts_if_it_covers_the_claim_even_without_the_artist():
+    game = "The football game launched worldwide on 27 September 2024 with a licensed soundtrack. " * 5
+    assert verify.useful(game, [dict(text="The game launched worldwide with the soundtrack")])
+    assert not verify.useful(game, [dict(text="Remix topped charts")])
+    assert not verify.useful("Just a moment... checking the game soundtrack worldwide launched. " * 5, [dict(text="The game launched worldwide with the soundtrack")])
+
+
+def test_older_checks_are_done_again(model):
+    model(("supported", "teased the hook on TikTok", ""))
+    e, _, _ = results(entry(("Teased the hook", "", PAGE)))
+    old = dict(e, verified={k: {**v, "rules": 1, "verdict": "partly"} for k, v in e["verified"].items()})
+    assert verify.annotate(old)["unchecked"] == 1 and results(old)[1] == ["supported"]
+
+
+def test_deezer_text_lists_tracks_and_credits():
+    text = verify.deezer_text(RELEASE, "Some Artist", "Hit")
+    assert "complete list: Some Artist." in text and "complete list: Hit; Other Song." in text and "Early, single, 2024-11-01" in text

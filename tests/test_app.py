@@ -217,7 +217,7 @@ def test_research_from_button_to_saved(server, song, monkeypatch):
     monkeypatch.setattr(rollout, "release", lambda *a: dict(date="2025-01-01", on="Single", label="", history=None))
     draft = dict(rollout.tidy(dict(steps=[dict(text="Teased it", date="2025", source="https://example.com")])), used=dict(searches=2, tokens=9))
     monkeypatch.setattr(app.researcher, "research", lambda *a: draft)
-    monkeypatch.setattr(app.verify, "read_page", lambda url: "")
+    monkeypatch.setattr(app.verify, "read_page", lambda url: ""); monkeypatch.setattr(app.verify, "fetch_page", lambda url: ("", 0))
     server.finish(post(server, "/api/research", row=3))
     assert why()["entry"]["steps"][0]["check"]["verdict"] == "unread"        # checked as part of the run
     assert "done" in server.finish(post(server, "/api/research/check", row=3))
