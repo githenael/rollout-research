@@ -72,52 +72,73 @@ def flush(meta, pending):
     pending.clear()
     return meta
 
+def load_pool(data=DATA):
+    """The pool's track table and its fingerprints, row for row."""
+    meta_p, vec_p = os.path.join(data, "pool.csv"), os.path.join(data, "pool_vectors.npy")
+    meta = pd.read_csv(meta_p) if os.path.exists(meta_p) else pd.DataFrame()
+    vecs = list(np.load(vec_p)) if os.path.exists(vec_p) else []
+    if len(meta) != len(vecs):
+        raise SystemExit(f"{data}: pool.csv has {len(meta)} tracks but pool_vectors.npy has {len(vecs)}. "
+                         "Restore a matching pair, or delete both and rebuild.")
+    return meta, vecs
+
+def save_pool(meta, vecs, data=DATA):
+    os.makedirs(data, exist_ok=True)
+    meta.to_csv(os.path.join(data, "pool.csv"), index=False)
+    np.save(os.path.join(data, "pool_vectors.npy"), np.array(vecs))
+
+def fingerprint_url(url):
+    """Download a 30s preview, fingerprint it, delete it. Returns (vector, tempo)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        mp3 = os.path.join(tmp, "preview.mp3")
+        r = requests.get(url, timeout=20)
+        r.raise_for_status()
+        with open(mp3, "wb") as f: f.write(r.content)
+        return fingerprint(load_clip(mp3, middle=False))
+
+def build_lane(lane, seed_names, max_artists=250, tracks_per_artist=2, data=DATA):
+    """Add one lane's tracks to the pool. Tracks already in it are skipped."""
+    meta, vecs = load_pool(data)
+    done = set(zip(meta.get("lane", []), meta.get("track_id", [])))
+    pending = []                      # rows fingerprinted since the last checkpoint
+    print(f"\n== {lane}: expanding from {len(seed_names)} seeds", flush=True)
+    artists = expand(seed_names, max_artists)
+    if not artists:
+        raise SystemExit("Deezer found none of those artists. Check the spelling and your connection.")
+    print(f"   {len(artists)} artists; fetching previews", flush=True)
+    n_new = 0
+    for i, art in enumerate(artists, 1):
+        top = get(f"/artist/{art['artist_id']}/top", limit=tracks_per_artist * 2).get("data", [])
+        top = [t for t in top if t.get("preview")][:tracks_per_artist]
+        for t in top:
+            if (lane, t["id"]) in done: continue
+            try:
+                vec, tempo = fingerprint_url(t["preview"])
+            except Exception as e:
+                print(f"   skip {t.get('title')}: {e}"); continue
+            row = dict(lane=lane, track_id=t["id"], title=t["title"], artist=art["artist"],
+                       artist_id=art["artist_id"], fans=art["fans"], hop=art["hop"], via=art["via"],
+                       rank=t.get("rank", 0), tempo=round(tempo, 1), link=t.get("link", ""))
+            # Collect rows in a list and build the DataFrame at checkpoints:
+            # pd.concat per row copies the whole table every time (O(n^2) overall).
+            pending.append(row); vecs.append(vec)
+            done.add((lane, t["id"])); n_new += 1
+        if i % 25 == 0:   # checkpoint so a crash loses little
+            meta = flush(meta, pending)
+            save_pool(meta, vecs, data)
+            print(f"   {i}/{len(artists)} artists, {n_new} new tracks", flush=True)
+    meta = flush(meta, pending)
+    save_pool(meta, vecs, data)
+    print(f"   done: {n_new} new tracks (pool total {len(meta)})", flush=True)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lane"); ap.add_argument("--max-artists", type=int, default=250)
     ap.add_argument("--tracks-per-artist", type=int, default=2)
     a = ap.parse_args()
-    seeds = json.load(open(os.path.join(os.path.dirname(__file__), "seeds.json")))
-    lanes = [a.lane] if a.lane else list(seeds)
-    os.makedirs(DATA, exist_ok=True)
-    meta_p, vec_p = os.path.join(DATA, "pool.csv"), os.path.join(DATA, "pool_vectors.npy")
-    meta = pd.read_csv(meta_p) if os.path.exists(meta_p) else pd.DataFrame()
-    vecs = list(np.load(vec_p)) if os.path.exists(vec_p) else []
-    done = set(zip(meta.get("lane", []), meta.get("track_id", [])))
-    tmp = tempfile.mkdtemp()
-    pending = []                      # rows fingerprinted since the last checkpoint
-    for lane in lanes:
-        print(f"\n== {lane}: expanding from {len(seeds[lane]['seed_artists'])} seeds", flush=True)
-        artists = expand(seeds[lane]["seed_artists"], a.max_artists)
-        print(f"   {len(artists)} artists; fetching previews", flush=True)
-        n_new = 0
-        for i, art in enumerate(artists, 1):
-            top = get(f"/artist/{art['artist_id']}/top", limit=a.tracks_per_artist * 2).get("data", [])
-            top = [t for t in top if t.get("preview")][: a.tracks_per_artist]
-            for t in top:
-                if (lane, t["id"]) in done: continue
-                mp3 = os.path.join(tmp, f"{t['id']}.mp3")
-                try:
-                    with open(mp3, "wb") as f: f.write(requests.get(t["preview"], timeout=20).content)
-                    vec, tempo = fingerprint(load_clip(mp3, middle=False))
-                except Exception as e:
-                    print(f"   skip {t.get('title')}: {e}"); continue
-                finally:
-                    if os.path.exists(mp3): os.remove(mp3)
-                row = dict(lane=lane, track_id=t["id"], title=t["title"], artist=art["artist"],
-                           artist_id=art["artist_id"], fans=art["fans"], hop=art["hop"], via=art["via"],
-                           rank=t.get("rank", 0), tempo=round(tempo, 1), link=t.get("link", ""))
-                # Collect rows in a list and build the DataFrame at checkpoints:
-                # pd.concat per row copies the whole table every time (O(n^2) overall).
-                pending.append(row); vecs.append(vec)
-                done.add((lane, t["id"])); n_new += 1
-            if i % 25 == 0:   # checkpoint so a crash loses little
-                meta = flush(meta, pending)
-                meta.to_csv(meta_p, index=False); np.save(vec_p, np.array(vecs))
-                print(f"   {i}/{len(artists)} artists, {n_new} new tracks", flush=True)
-        meta = flush(meta, pending)
-        meta.to_csv(meta_p, index=False); np.save(vec_p, np.array(vecs))
-        print(f"   done: {n_new} new tracks (pool total {len(meta)})", flush=True)
+    with open(os.path.join(os.path.dirname(__file__), "seeds.json")) as f: seeds = json.load(f)
+    for lane in ([a.lane] if a.lane else list(seeds)):
+        build_lane(lane, seeds[lane]["seed_artists"], a.max_artists, a.tracks_per_artist)
 
 if __name__ == "__main__":
     main()
