@@ -168,11 +168,14 @@ def main(argv=None):
         vec, tempo = fingerprint_url(t["preview"])
     else:
         name = os.path.splitext(os.path.basename(a.song))[0]
+        print("Listening to the song...", flush=True)
         vec, tempo = fingerprint(load_clip(a.song))
         if a.model == "msclap":
             from msclap_backend import embed_as_previews
             vec = embed_as_previews(a.song)
 
+    if not a.everyone and a.min_year:
+        print("Checking when the closest artists started (up to a minute)...", flush=True)
     found = find_matches(meta, vectors, prepare(vec), k=a.count,
                          max_fans=None if a.everyone else a.max_fans,
                          min_year=None if a.everyone else a.min_year,
