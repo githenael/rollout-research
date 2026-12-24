@@ -1,0 +1,18 @@
+*.wav
+*.mp3
+data/previews/
+data/pool_vectors.npy
+__pycache__/
+.venv/
+.venv-ml/
+data/pool_clap.npy
+data/pool_msclap.npy
+
+# Private research: kept out of this repo
+data/
+src/seeds.json
+features.csv
+*_features.csv
+PLAYBOOK*.md
+PROMOTION*.md
+RESEARCH_LOG*.md

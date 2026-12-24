@@ -1,0 +1,6 @@
+requests
+numpy
+pandas
+librosa>=0.10
+soundfile
+pyloudnorm

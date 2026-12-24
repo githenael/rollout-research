@@ -1,0 +1,8 @@
+torch
+transformers
+librosa>=0.10
+soundfile
+numpy
+pandas
+requests
+msclap
