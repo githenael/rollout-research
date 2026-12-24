@@ -149,3 +149,11 @@ def test_older_checks_are_done_again(model):
 def test_deezer_text_lists_tracks_and_credits():
     text = verify.deezer_text(RELEASE, "Some Artist", "Hit")
     assert "complete list: Some Artist." in text and "complete list: Hit; Other Song." in text and "Early, single, 2024-11-01" in text
+
+
+def test_a_link_that_opens_the_wrong_page_is_left_for_a_person(model, monkeypatch):
+    calls = model(("not_there", "", "The page is about another song."), ("supported", "official music video for another tune", ""))
+    monkeypatch.setattr(verify, "read_page", lambda url: "Shop the official music video for another tune by Somebody Else, plus more singles. " * 5)
+    _, verdicts, shown = results(entry(("The official music video came out", "", PAGE), ("Another music video tune", "", PAGE)))
+    assert verdicts == ["unread", "supported"] and "doesn't mention Some Artist" in shown["steps"][0]["check"]["why"]
+    assert f"Page address: {PAGE}" in calls[0][0]["content"]

@@ -36,6 +36,7 @@ For the first three, copy the words that show it exactly as they appear, 5 to 40
 Judge facts, not wording. The claims were written by someone telling a story, so ignore linking words like
 "followed", "next", "the follow-up" or "kept it going", and small differences like "with" for "feat.".
 Dates in [brackets] are checked separately: only mention them if the page gives a different date for the same event.
+The page address shows whose site it is, so a post on a blog is itself proof that the blog wrote about the song.
 A song can come out more than once, as its own single and again on a later one. That isn't a contradiction.
 Numbers, names, places and who did what must match. Never use outside knowledge.
 In why, say in one short plain sentence which fact is missing or different. Leave it empty if supported.
@@ -222,11 +223,11 @@ def annotate(entry):
 
 # ---- the check -------------------------------------------------------------------------
 
-def judge(text, asked, artist, title):
+def judge(text, asked, artist, title, url=""):
     """Ask the model about one page's claims, then hold its answers to the page."""
     shown = relevant(text, [f"{c['text']} {artist} {title}" for c in asked])
     listing = "\n".join(f"{i}. {'[' + c['date'] + '] ' if c['date'] else ''}{c['text']}" for i, c in enumerate(asked, 1))
-    messages = [dict(role="user", content=f"Artist: {artist}\nSong: {title}\n\nClaims:\n{listing}\n\n<page>\n{shown}\n</page>")]
+    messages = [dict(role="user", content=f"Artist: {artist}\nSong: {title}\n\nClaims:\n{listing}\n\nPage address: {url}\n<page>\n{shown}\n</page>")]
     answers, tokens = {}, 0
     for _ in range(2):
         reply = researcher.call(messages, model=MODEL, system=SYSTEM, tools=[REPORT])
@@ -269,6 +270,11 @@ def check(say, entry, artist, title, release):
             if not useful(text, asked, names):
                 for c in asked: done[c["key"]] = note("unread", "The app couldn't read this page. Open it to check.")
                 continue
-        found, used = judge(text, asked, artist, title); done.update(found); tokens += used
+        found, used = judge(text, asked, artist, title, url); tokens += used
+        # Some links open a different song when an app visits. That says nothing about the claim.
+        if not any(f" {plain(n)} " in f" {plain(text)} " for n in names if plain(n)):
+            for k, v in found.items():
+                if v["verdict"] == "not_there": found[k] = note("unread", f"The link opened a page that doesn't mention {artist} or the song. Open it to check.")
+        done.update(found)
     current = {c["key"] for c in claims(entry)}
     return dict(entry, verified={k: v for k, v in done.items() if k in current}), tokens
