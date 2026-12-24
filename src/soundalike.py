@@ -107,7 +107,11 @@ def load_vectors(model, meta, fingerprints, data=DATA):
     path = os.path.join(data, "pool_msclap.npy")
     if not os.path.exists(path) or len(np.load(path, mmap_mode="r")) != len(meta):
         raise SystemExit("The msclap vectors are missing or out of date. Run: python src/embed_pool_v3.py")
-    return np.load(path), lambda v: v
+    # CLAP vectors all point roughly the same way, so unrelated songs score close to
+    # 1 as they come. Taking away the pool's average leaves what sets each one apart.
+    vectors = np.load(path)
+    mean = np.nanmean(vectors, axis=0)
+    return vectors - mean, lambda v: v - mean
 
 
 def main(argv=None):
@@ -166,8 +170,8 @@ def main(argv=None):
         name = os.path.splitext(os.path.basename(a.song))[0]
         vec, tempo = fingerprint(load_clip(a.song))
         if a.model == "msclap":
-            from msclap_backend import embed_file
-            vec = embed_file(a.song, spread=True)
+            from msclap_backend import embed_as_previews
+            vec = embed_as_previews(a.song)
 
     found = find_matches(meta, vectors, prepare(vec), k=a.count,
                          max_fans=None if a.everyone else a.max_fans,

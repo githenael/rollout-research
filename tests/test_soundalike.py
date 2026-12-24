@@ -149,3 +149,14 @@ def test_an_outage_is_not_blamed_on_spelling(monkeypatch, tmp_path):
     build_pool.problem[0] = None
     with pytest.raises(SystemExit, match="spelling"):
         build_pool.build_lane("x", ["Al Gren"], data=str(tmp_path))
+
+
+def test_msclap_vectors_are_compared_without_their_shared_direction(tmp_path):
+    rng = np.random.default_rng(0)
+    raw = rng.standard_normal((50, 16)).astype(np.float32) * 0.1 + 5     # everything looks alike
+    raw[7] = np.nan
+    np.save(tmp_path / "pool_msclap.npy", raw)
+    vectors, prepare = soundalike.load_vectors("msclap", pd.DataFrame({"t": range(50)}), None, str(tmp_path))
+    a, b = vectors[0], vectors[1]
+    assert abs(a @ b / np.linalg.norm(a) / np.linalg.norm(b)) < 0.9
+    assert np.allclose(prepare(raw[3]), vectors[3]) and np.isnan(vectors[7]).all()
