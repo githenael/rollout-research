@@ -1,14 +1,30 @@
 """Shared audio fingerprint: the same features for my WAVs and for 30s previews."""
+import contextlib, os
+
 import numpy as np, librosa
 
 SR = 22050
 
+@contextlib.contextmanager
+def quiet_decoder():
+    """Hide the mp3 decoder's warnings. It is a C library that writes straight to
+    stderr, and Deezer's previews set off a harmless one for nearly every track."""
+    saved = os.dup(2)
+    null = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(null, 2)
+    try:
+        yield
+    finally:
+        os.dup2(saved, 2)
+        os.close(saved); os.close(null)
+
 def load_clip(path, seconds=30, middle=True):
     """Load mono audio at SR. For full tracks, take a 30s window from the middle
     so my songs are compared like-for-like with 30s store previews."""
-    dur = librosa.get_duration(path=path)
-    offset = max(0.0, dur / 2 - seconds / 2) if (middle and dur > seconds + 5) else 0.0
-    y, _ = librosa.load(path, sr=SR, mono=True, offset=offset, duration=seconds)
+    with quiet_decoder():
+        dur = librosa.get_duration(path=path)
+        offset = max(0.0, dur / 2 - seconds / 2) if (middle and dur > seconds + 5) else 0.0
+        y, _ = librosa.load(path, sr=SR, mono=True, offset=offset, duration=seconds)
     return y
 
 def fingerprint(y):

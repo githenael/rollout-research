@@ -4,7 +4,9 @@ Audio is cut into the model's native window (args.duration seconds) and the
 chunk embeddings are averaged, so results are deterministic (msclap's own loader
 picks a random crop).
 """
-import numpy as np, torch, librosa
+import os, tempfile
+
+import numpy as np, torch, librosa, soundfile as sf
 from msclap import CLAP
 
 _m = None
@@ -40,6 +42,22 @@ def embed_file(path, n_chunks=4, spread=False):
     e = e / np.linalg.norm(e, axis=1, keepdims=True)
     v = e.mean(0)
     return v / (np.linalg.norm(v) + 1e-9)
+
+def embed_as_previews(path, positions=(0.3, 0.5, 0.7), seconds=30):
+    """Embed a full song the way the pool was: as 30s MP3 clips, averaged.
+
+    A lossless file and an MP3 clip of the same song embed quite differently, so
+    comparing a WAV straight to the pool would measure the format, not the music."""
+    y, sr = librosa.load(path, sr=44100, mono=False)
+    n, clips = y.shape[-1], []
+    with tempfile.TemporaryDirectory() as tmp:
+        for pos in positions:
+            a = int(max(0, min(n - seconds * sr, pos * n - seconds * sr / 2)))
+            mp3 = os.path.join(tmp, "clip.mp3")
+            sf.write(mp3, y[..., a:a + seconds * sr].T, sr, format="MP3", compression_level=0.5)
+            clips.append(embed_file(mp3, n_chunks=4))
+    v = np.mean(clips, 0)
+    return v / np.linalg.norm(v)
 
 @torch.no_grad()
 def embed_text(labels):

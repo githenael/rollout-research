@@ -1,0 +1,41 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest tests
+
+  # A small real run against Deezer, to catch changes on their side.
+  live:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11", cache: pip }
+      - run: pip install -r requirements.txt
+      - name: Build two small lanes and search them
+        run: |
+          python src/soundalike.py --lane soul --seeds "Curtis Mayfield, Al Green" --max-artists 40
+          python src/soundalike.py --lane indie_rock --seeds "Arctic Monkeys, The Strokes" --max-artists 40
+          python src/soundalike.py --check
+          python src/soundalike.py --track "Al Green Let's Stay Together" --everyone
+          python src/soundalike.py --track "Arctic Monkeys Do I Wanna Know" --everyone
+          python src/soundalike.py --track "Al Green Let's Stay Together"
+          test -s data/similar_al_green_let_s_stay_together.csv

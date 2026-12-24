@@ -5,27 +5,53 @@ point for studying how they released and marketed their music.
 
 ![Terminal demo: search benchmark (200k tracks in 28 ms), pool-building benchmark, and tests](docs/search-demo.gif)
 
-## How it works
+## Quick start
 
-1. **Fingerprint tracks:** tempo, key, loudness and spectral features (`src/analyze.py`).
-2. **Build a pool:** start from seed artists in each genre, expand through Deezer's
-   related artists, and fingerprint 30-second previews (`src/build_pool.py`).
-3. **Embed the audio:** CLAP models turn each preview into a vector for similarity
-   search (`src/embed_pool_v2.py`, `src/embed_pool_v3.py`).
-4. **Check the model:** a known-answer test on four very different songs, to confirm
-   it can tell genres apart before trusting it (`src/known_answer_test.py`).
-5. **Find emerging artists:** filter matches by audience size and first release year
-   (`src/sample.py`).
-
-## Run it
+Give it a song and a few artists in the same world. It builds a pool of related
+artists from Deezer (free, no key), then lists the smaller ones who sound closest.
 
 ```
 pip install -r requirements.txt
-cp src/seeds.example.json src/seeds.json    # then add your own genres and artists
-python src/build_pool.py --max-artists 60
+python src/soundalike.py my_song.wav --seeds "Curtis Mayfield, Al Green"
 ```
 
-The embedding steps also need `requirements-ml.txt`.
+The first run fingerprints about 120 previews, so it takes a few minutes. After
+that, leave off `--seeds` to search the pool you already have, or add more seeds to
+grow it. Matches are printed and saved with Deezer links to `data/similar_my_song.csv`.
+
+| option | what it does |
+|---|---|
+| `--track "artist title"` | search with a released song's preview instead of a file |
+| `--max-fans 50000` | only artists with this many Deezer fans or fewer (default 200,000) |
+| `--min-year 2020` | only artists whose first release is this year or later (default 2015) |
+| `--everyone` | ignore audience size and first release |
+| `--same-tempo` | only tracks near the song's tempo, counting half and double time |
+| `--check` | test how well the matching separates your groups of seeds |
+
+Measure your own songs (tempo, key, loudness, low end) with
+`python src/analyze.py path/to/songs/`.
+
+## How it works
+
+1. **Build a pool** (`src/build_pool.py`): start from seed artists, expand through
+   Deezer's related artists, and fingerprint 30-second previews: timbre, harmony,
+   rhythm, brightness and low end (`src/features.py`).
+2. **Match** (`src/soundalike.py`): put every feature on the same scale, then rank
+   the pool by cosine similarity to your song, one track per artist.
+3. **Keep the emerging ones:** filter by audience size and first release year.
+
+**How good is it?** With a soul group and an indie rock group of 80 tracks each,
+74% of a track's nearest matches by other artists came from its own group. Random
+picks would give 49%. So it's a way to find artists worth a listen, not a verdict.
+Run `--check` on your own pool to see how it does there.
+
+For a stronger match, a music model (Microsoft CLAP) can replace the fingerprints:
+`pip install -r requirements-ml.txt`, `python src/embed_pool_v3.py`, then add
+`--model msclap`. `src/known_answer_test.py` checks that a model can tell genres
+apart before you trust it.
+
+To build several groups at once, copy `src/seeds.example.json` to `src/seeds.json`,
+add your own, and run `python src/build_pool.py`.
 
 The research data, notes and matching scripts for my own songs are kept private.
 
@@ -47,4 +73,4 @@ The research data, notes and matching scripts for my own songs are kept private.
 
 **Building the pool:** `build_pool.py` used to `pd.concat` one row at a time, copying the whole table for every track. It now collects rows in a list and concatenates once per checkpoint. `python src/bench_pool_append.py`: 5,000 tracks go from 1.61 s to 0.04 s (43×). In a real run, downloading previews still takes most of the time.
 
-Tests: `python -m pytest tests`
+Tests: `python -m pytest tests`. They need no network. A separate check in CI builds a small pool from the real Deezer.
