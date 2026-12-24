@@ -42,6 +42,9 @@
         <option value="2020">2020 or later</option><option value="2015" selected>2015 or later</option><option value="">Any year</option></select></label>
       <label class="check"><input type="checkbox" name="tempo" value="1"> Similar tempo only</label>
     </form>
+    <div class="views" role="group" aria-label="Which matches to show">
+      <button type="button" id="view-all" aria-pressed="true">All matches</button><button type="button" id="view-kept" aria-pressed="false">Kept</button>
+    </div>
     <p id="list-note" class="note"></p>
     <ol id="matches"></ol>
   </section>
