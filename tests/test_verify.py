@@ -32,6 +32,7 @@ def model(monkeypatch):
         return calls
     monkeypatch.setattr(verify, "read_page", lambda url: TEXT)
     monkeypatch.setattr(verify, "fetch_page", lambda url: ("", 0))
+    monkeypatch.setattr(verify, "get", lambda path, **k: {})
     return play
 
 
@@ -157,3 +158,16 @@ def test_a_link_that_opens_the_wrong_page_is_left_for_a_person(model, monkeypatc
     _, verdicts, shown = results(entry(("The official music video came out", "", PAGE), ("Another music video tune", "", PAGE)))
     assert verdicts == ["unread", "supported"] and "doesn't mention Some Artist" in shown["steps"][0]["check"]["why"]
     assert f"Page address: {PAGE}" in calls[0][0]["content"]
+
+
+def test_a_deezer_link_is_read_as_the_release_it_points_to(monkeypatch):
+    data = {"/album/5": dict(title="First Version", record_type="single", release_date="2024-03-12", label="Own Label",
+                             contributors=[dict(name="Some Artist")], tracks=dict(data=[dict(title="Hit", duration=126)])),
+            "/track/7": dict(title="Another Song", album=dict(id=5)), "/track/9": dict(title="Hit", album=dict(id=1))}
+    monkeypatch.setattr(verify, "get", lambda path, **k: data.get(path, {}))
+    read = lambda path: verify.deezer_page("https://www.deezer.com" + path, RELEASE, "Some Artist", "Hit")
+    assert "released 2024-03-12, label Own Label" in read("/en/album/5") and "Hit (2:06)" in read("/album/5")
+    assert "2024-03-12" in read("/track/7")
+    same = verify.deezer_text(RELEASE, "Some Artist", "Hit")
+    assert read("/us/track/9") == read("/us/artist/3") == same
+    assert read("/album/404") == ""
