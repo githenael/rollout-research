@@ -3,6 +3,8 @@
 Tools for finding emerging artists who sound like a given track, as a starting
 point for studying how they released and marketed their music.
 
+![Terminal demo: search benchmark (200k tracks in 28 ms), pool-building benchmark, and tests](docs/search-demo.gif)
+
 ## How it works
 
 1. **Fingerprint tracks:** tempo, key, loudness and spectral features (`src/analyze.py`).
