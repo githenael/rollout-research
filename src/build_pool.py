@@ -17,6 +17,7 @@ API = "https://api.deezer.com"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 _last = [0.0]
+problem = [None]      # why the most recent request failed, or None if it worked
 
 def get(path, **params):
     # Deezer allows ~50 requests / 5 s; stay well under it
@@ -27,12 +28,15 @@ def get(path, **params):
             r = requests.get(f"{API}{path}", params=params, timeout=15)
             _last[0] = time.time()
             j = r.json()
+            problem[0] = None
             if isinstance(j, dict) and j.get("error"):
+                problem[0] = f"Deezer said: {j['error'].get('message', j['error'])}"
                 if j["error"].get("code") == 4:   # quota: back off
                     time.sleep(5); continue
                 return {}
             return j
-        except Exception:
+        except Exception as e:
+            problem[0] = f"Couldn't reach Deezer ({type(e).__name__})"
             time.sleep(2 * (attempt + 1))
     return {}
 
@@ -104,7 +108,8 @@ def build_lane(lane, seed_names, max_artists=250, tracks_per_artist=2, data=DATA
     print(f"\n== {lane}: expanding from {len(seed_names)} seeds", flush=True)
     artists = expand(seed_names, max_artists)
     if not artists:
-        raise SystemExit("Deezer found none of those artists. Check the spelling and your connection.")
+        raise SystemExit(f"{problem[0]}. Try again in a few minutes." if problem[0]
+                         else "Deezer found none of those artists. Check the spelling.")
     print(f"   {len(artists)} artists; fetching previews", flush=True)
     n_new = 0
     for i, art in enumerate(artists, 1):

@@ -136,3 +136,16 @@ def test_tracks_that_do_not_match_are_left_out():
                              tempo=100.0, lane="l", link="u"))
     pool = np.array([[1, 0], [-1, 0.1], [0.5, 1]], np.float32)
     assert list(soundalike.find_matches(meta, pool, np.array([1, 0])).artist) == ["a", "c"]
+
+
+def test_an_outage_is_not_blamed_on_spelling(monkeypatch, tmp_path):
+    def down(*a, **k):
+        raise build_pool.requests.ConnectionError
+    monkeypatch.setattr(build_pool.requests, "get", down)
+    monkeypatch.setattr(build_pool.time, "sleep", lambda s: None)
+    with pytest.raises(SystemExit, match="Couldn't reach Deezer"):
+        build_pool.build_lane("x", ["Al Green"], data=str(tmp_path))
+    monkeypatch.setattr(build_pool, "get", lambda *a, **k: {})
+    build_pool.problem[0] = None
+    with pytest.raises(SystemExit, match="spelling"):
+        build_pool.build_lane("x", ["Al Gren"], data=str(tmp_path))
