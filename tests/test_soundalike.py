@@ -71,7 +71,7 @@ def test_a_song_finds_artists_who_sound_like_it(deezer, tmp_path, capsys):
     soundalike.main([str(song), "--seeds", "Bright One", "--lane", "bright", "--everyone"])
     found = pd.read_csv(os.path.join(deezer, "similar_my_song.csv"))
     assert list(found.artist[:2]) == ["Low One", "Low Two"] or list(found.artist[:2]) == ["Low Two", "Low One"]
-    assert found.artist.is_unique and len(found) == 4
+    assert found.artist.is_unique and not {"Bright One", "Bright Two"} & set(found.artist)
     assert found.link.notna().all()
 
     # By default, acts who started before 2015 are left out.
@@ -129,3 +129,10 @@ def test_mismatched_pool_files_are_refused(tmp_path):
     build_pool.save_pool(pd.DataFrame({"track_id": [1, 2]}), [np.ones(3)], str(tmp_path))
     with pytest.raises(SystemExit, match="2 tracks"):
         build_pool.load_pool(str(tmp_path))
+
+
+def test_tracks_that_do_not_match_are_left_out():
+    meta = pd.DataFrame(dict(artist=list("abc"), title=list("xyz"), artist_id=[1, 2, 3], fans=[1, 1, 1],
+                             tempo=100.0, lane="l", link="u"))
+    pool = np.array([[1, 0], [-1, 0.1], [0.5, 1]], np.float32)
+    assert list(soundalike.find_matches(meta, pool, np.array([1, 0])).artist) == ["a", "c"]

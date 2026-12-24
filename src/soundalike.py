@@ -27,6 +27,9 @@ from sample import release_years
 from search import SoundIndex
 
 
+WEAK = 0.3   # below this, a match is a loose resemblance at best
+
+
 class Scaler:
     """Puts every feature on the same scale, measured over the pool.
 
@@ -56,6 +59,8 @@ def find_matches(meta, vectors, query, k=15, max_fans=None, min_year=None, tempo
                           one_per_artist=tempo is None)
     rows, seen = [], set()
     for m in ranked:
+        if m.score <= 0:      # from here on, tracks are less alike than two random ones
+            break
         t = meta.iloc[m.row]
         if t.artist_id in seen or (tempo and not tempo_match(t.tempo, tempo)):
             continue
@@ -174,7 +179,10 @@ def main(argv=None):
     out = os.path.join(DATA, f"similar_{slug(name)}.csv")
     found.to_csv(out, index=False)
     print(f"\nClosest to {name} ({tempo:.0f} BPM), from {len(meta)} tracks:\n")
-    print(found.drop(columns=["link", "lane"]).to_string(index=False, na_rep="?"))
+    hidden = ["link", "lane"] + (["first_release"] if a.everyone else [])
+    print(found.drop(columns=hidden).to_string(index=False))
+    if found.similarity.iloc[0] < WEAK:
+        print("\nThese are weak matches. A pool with more artists near this sound would help: add --seeds.")
     print(f"\nSaved with links to {os.path.relpath(out)}")
 
 

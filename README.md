@@ -15,7 +15,7 @@ pip install -r requirements.txt
 python src/soundalike.py my_song.wav --seeds "Curtis Mayfield, Al Green"
 ```
 
-The first run fingerprints about 120 previews, so it takes several minutes. After
+The first run fingerprints about 120 previews, so it takes a few minutes. After
 that, leave off `--seeds` to search the pool you already have, or add more seeds to
 grow it. Matches are printed and saved with Deezer links to `data/similar_my_song.csv`.
 
@@ -39,6 +39,11 @@ Measure your own songs (tempo, key, loudness, low end) with
 2. **Match** (`src/soundalike.py`): put every feature on the same scale, then rank
    the pool by cosine similarity to your song, one track per artist.
 3. **Keep the emerging ones:** filter by audience size and first release year.
+
+**How good is it?** With a soul group and an indie rock group of 80 tracks each,
+74% of a track's nearest matches by other artists came from its own group. Random
+picks would give 49%. So it's a way to find artists worth a listen, not a verdict.
+Run `--check` on your own pool to see how it does there.
 
 For a stronger match, a music model (Microsoft CLAP) can replace the fingerprints:
 `pip install -r requirements-ml.txt`, `python src/embed_pool_v3.py`, then add
