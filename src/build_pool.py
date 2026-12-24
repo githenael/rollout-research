@@ -64,6 +64,14 @@ def expand(seed_names, max_artists, per_hop2=8):
             add(r2, 2, r["name"])
     return [artists[i] for i in order[:max_artists]]
 
+def flush(meta, pending):
+    """Append the pending rows to the table in one concat, and clear them."""
+    if not pending:
+        return meta
+    meta = pd.concat([meta, pd.DataFrame(pending)], ignore_index=True)
+    pending.clear()
+    return meta
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--lane"); ap.add_argument("--max-artists", type=int, default=250)
@@ -77,6 +85,7 @@ def main():
     vecs = list(np.load(vec_p)) if os.path.exists(vec_p) else []
     done = set(zip(meta.get("lane", []), meta.get("track_id", [])))
     tmp = tempfile.mkdtemp()
+    pending = []                      # rows fingerprinted since the last checkpoint
     for lane in lanes:
         print(f"\n== {lane}: expanding from {len(seeds[lane]['seed_artists'])} seeds", flush=True)
         artists = expand(seeds[lane]["seed_artists"], a.max_artists)
@@ -98,11 +107,15 @@ def main():
                 row = dict(lane=lane, track_id=t["id"], title=t["title"], artist=art["artist"],
                            artist_id=art["artist_id"], fans=art["fans"], hop=art["hop"], via=art["via"],
                            rank=t.get("rank", 0), tempo=round(tempo, 1), link=t.get("link", ""))
-                meta = pd.concat([meta, pd.DataFrame([row])], ignore_index=True); vecs.append(vec)
+                # Collect rows in a list and build the DataFrame at checkpoints:
+                # pd.concat per row copies the whole table every time (O(n^2) overall).
+                pending.append(row); vecs.append(vec)
                 done.add((lane, t["id"])); n_new += 1
             if i % 25 == 0:   # checkpoint so a crash loses little
+                meta = flush(meta, pending)
                 meta.to_csv(meta_p, index=False); np.save(vec_p, np.array(vecs))
                 print(f"   {i}/{len(artists)} artists, {n_new} new tracks", flush=True)
+        meta = flush(meta, pending)
         meta.to_csv(meta_p, index=False); np.save(vec_p, np.array(vecs))
         print(f"   done: {n_new} new tracks (pool total {len(meta)})", flush=True)
 
